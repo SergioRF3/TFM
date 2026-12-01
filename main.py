@@ -1,12 +1,17 @@
 import io
+import os
+from pathlib import Path
+import timm
 import torch
-import torch.nn as nn
-from torchvision import models, transforms
+from torchvision import transforms
+from torchvision.transforms import InterpolationMode
 from PIL import Image
 from fastapi import FastAPI, File, UploadFile, HTTPException
-from pydantic import BaseModel
-import os
+from dotenv import load_dotenv
 from azure.storage.blob import BlobServiceClient
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
 app = FastAPI(
     title="Fashion Recommendation API",
@@ -16,39 +21,70 @@ app = FastAPI(
 # --- 1. CARGA DEL MODELO PYTORCH ---
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-# Instanciamos la arquitectura ConvNeXt-Tiny
-model = models.convnext_tiny(weights=None)
-in_features = model.classifier[2].in_features
-model.classifier[2] = nn.Linear(in_features, 50)
-
-# Cargar pesos guardados
-MODEL_PATH = "best_convnext_categories.pth"
+MODO_LOCAL = True  # Cambia a False para descargar el modelo desde Azure Blob Storage
+DEFAULT_MODEL_NAME = "convnextv2_tiny.fcmae_ft_in22k_in1k"
+NUM_CATEGORIES = 50
+LOCAL_CANDIDATES = [
+    BASE_DIR / "notebook" / "best_convnextv2_macro_f1.pth",
+]
+MODEL_PATH = next((p for p in LOCAL_CANDIDATES if p.exists()), LOCAL_CANDIDATES[0])
 CONTAINER_NAME = "tfm-container"
 BLOB_NAME = "models/best_convnext_latest.pth"
 CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
 
-try:
-    blob_service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
-    blob_client = blob_service_client.get_blob_client(container=CONTAINER_NAME, blob=BLOB_NAME)
-    with open(MODEL_PATH, "wb") as f:
-        f.write(blob_client.download_blob().readall())
-    print("✅ Modelo descargado desde Azure Blob Storage.")
-except Exception as e:
-    print(f"⚠️ Error al descargar desde Azure: {e}")
+if not MODO_LOCAL and CONNECTION_STRING:
+    try:
+        blob_service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = blob_service_client.get_blob_client(container=CONTAINER_NAME, blob=BLOB_NAME)
+        with open(MODEL_PATH, "wb") as f:
+            f.write(blob_client.download_blob().readall())
+        print("✅ Modelo descargado desde Azure Blob Storage.")
+    except Exception as e:
+        print(f"⚠️ Error al descargar desde Azure: {e}")
+elif MODO_LOCAL:
+    print(f"📁 Modo local activo. Buscando modelo en: {MODEL_PATH}")
+
+model_name = DEFAULT_MODEL_NAME
+model = timm.create_model(model_name, pretrained=False, num_classes=NUM_CATEGORIES)
+ckpt_img_size = 288
 
 try:
-    model.load_state_dict(torch.load(MODEL_PATH, map_location=device, weights_only=True))
+    checkpoint = torch.load(MODEL_PATH, map_location=device, weights_only=True)
+    if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
+        ckpt_model_name = checkpoint.get("model_name", DEFAULT_MODEL_NAME)
+        ckpt_img_size = checkpoint.get("img_size", 288)
+        if ckpt_model_name != model_name:
+            model_name = ckpt_model_name
+            model = timm.create_model(model_name, pretrained=False, num_classes=NUM_CATEGORIES)
+        state_dict = checkpoint["state_dict"]
+    else:
+        state_dict = checkpoint
+
+    model.load_state_dict(state_dict)
     model.to(device)
     model.eval()
-    print("✅ Modelo de PyTorch cargado correctamente.")
+    print(f"✅ Modelo {model_name} ({ckpt_img_size}x{ckpt_img_size}) cargado correctamente.")
 except Exception as e:
+    model.to(device)
+    model.eval()
     print(f"⚠️ No se pudo cargar el modelo: {e}")
 
-# Transformación estándar para la inferencia
+# Transformación alineada con la validación del modelo (288x288 por defecto o la del checkpoint)
+data_cfg = timm.data.resolve_model_data_config(model)
+IMG_SIZE = ckpt_img_size
+MEAN = list(data_cfg["mean"])
+STD = list(data_cfg["std"])
+
+def pil_to_float_tensor(pic: Image.Image) -> torch.Tensor:
+    w, h = pic.size
+    tensor = torch.frombuffer(bytearray(pic.tobytes()), dtype=torch.uint8)
+    return tensor.view(h, w, len(pic.getbands())).permute(2, 0, 1).float().div(255.0)
+
+
 transform = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+    transforms.Resize((IMG_SIZE, IMG_SIZE), interpolation=InterpolationMode.BICUBIC),
+    transforms.Lambda(pil_to_float_tensor),
+    transforms.Normalize(mean=MEAN, std=STD),
 ])
 
 # Mapeo de categorías (Ajusta según tu df_cat)
