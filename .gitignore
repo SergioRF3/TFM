@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Perfil de Chrome usado al depurar el front desde VS Code
+.vscode/chrome-debug-profile/
+
+# Pesos de modelos (se guardan en Azure Blob Storage, no en git)
+*.pth
+*.pth.tmp

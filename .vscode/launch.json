@@ -2,7 +2,9 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: FastAPI (Uvicorn)",
+            // Depuración Python: los puntos de interrupción en Back/main.py, Back/armario.py... funcionan.
+            // Con --reload, debugpy se engancha también al proceso hijo que recarga uvicorn.
+            "name": "Backend: FastAPI (Uvicorn)",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
@@ -15,10 +17,61 @@
                 "--port",
                 "8000"
             ],
-            "cwd": "${workspaceFolder}",
-            "envFile": "${workspaceFolder}\\.env",
+            "cwd": "${workspaceFolder}\\Back",
+            "envFile": "${workspaceFolder}\\Back\\.env",
+            "env": {
+                // Los print() con emojis fallan en consolas que no son UTF-8
+                "PYTHONIOENCODING": "utf-8"
+            },
             "jinja": true,
+            // false = permite entrar también en el código de librerías (FastAPI, SDK de Azure...)
             "justMyCode": true
+        },
+        {
+            // Solo arranca el servidor de Vite (no depura el código de la app).
+            "name": "Frontend: Vite (npm run dev)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run dev",
+            "cwd": "${workspaceFolder}\\Front"
+        },
+        {
+            // Abre Chrome enganchado a VS Code: los puntos de interrupción en .vue y .ts funcionan.
+            // Requiere que Vite esté arrancado (configuración anterior).
+            "name": "Frontend: depurar en Chrome",
+            "type": "chrome",
+            "request": "launch",
+            "url": "http://localhost:5173",
+            "webRoot": "${workspaceFolder}\\Front",
+            "userDataDir": "${workspaceFolder}\\.vscode\\chrome-debug-profile"
+        },
+        {
+            "name": "Frontend: Vite móvil (HTTPS en red local)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run dev:movil",
+            "cwd": "${workspaceFolder}\\Front"
+        }
+    ],
+    "compounds": [
+        {
+            "name": "Backend + Frontend",
+            "configurations": [
+                "Backend: FastAPI (Uvicorn)",
+                "Frontend: Vite (npm run dev)"
+            ],
+            "stopAll": true
+        },
+        {
+            // Todo a la vez con puntos de interrupción en back y front.
+            // Si Chrome abre antes de que Vite esté listo, pulsa F5 en la pestaña.
+            "name": "Depurar todo (Backend + Vite + Chrome)",
+            "configurations": [
+                "Backend: FastAPI (Uvicorn)",
+                "Frontend: Vite (npm run dev)",
+                "Frontend: depurar en Chrome"
+            ],
+            "stopAll": true
         }
     ]
 }

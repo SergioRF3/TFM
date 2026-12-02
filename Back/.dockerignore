@@ -1,0 +1,7 @@
+# Nunca enviar secretos ni artefactos locales al contexto de Docker
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+docs/
